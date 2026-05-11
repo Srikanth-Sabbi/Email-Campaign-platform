@@ -1,0 +1,287 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  SUPER_ADMIN
+  CAMPAIGN_MANAGER
+  VIEWER
+}
+
+enum ContactStatus {
+  ACTIVE
+  UNSUBSCRIBED
+  BOUNCED
+  COMPLAINED
+  SUPPRESSED
+}
+
+enum CampaignStatus {
+  DRAFT
+  SCHEDULED
+  SENDING
+  SENT
+  PAUSED
+  CANCELLED
+}
+
+enum SendStatus {
+  QUEUED
+  SENT
+  DELIVERED
+  OPENED
+  CLICKED
+  BOUNCED
+  COMPLAINED
+  UNSUBSCRIBED
+  FAILED
+}
+
+enum EventType {
+  SENT
+  DELIVERED
+  OPEN
+  CLICK
+  BOUNCE
+  COMPLAINT
+  UNSUBSCRIBE
+}
+
+enum SuppressionReason {
+  HARD_BOUNCE
+  SOFT_BOUNCE
+  COMPLAINT
+  MANUAL
+  UNSUBSCRIBED
+}
+
+enum ImportJobStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+model Organisation {
+  id            String        @id @default(cuid())
+  name          String
+  logoUrl       String?       @map("logo_url")
+  fromEmail     String?       @map("from_email")
+  sesConfigSet  String?       @map("ses_config_set")
+  awsRegion     String?       @map("aws_region")
+  createdAt     DateTime      @default(now()) @map("created_at")
+  updatedAt     DateTime      @updatedAt @map("updated_at")
+
+  users         User[]
+  contacts      Contact[]
+  contactLists  ContactList[]
+  segments      Segment[]
+  templates     Template[]
+  campaigns     Campaign[]
+  suppressions  Suppression[]
+
+  @@index([name], map: "idx_org_name")
+  @@map("organisations")
+}
+
+model User {
+  id                  String        @id @default(cuid())
+  orgId               String        @map("org_id")
+  email               String        @unique
+  passwordHash        String        @map("password_hash")
+  role                UserRole
+  failedLoginAttempts Int           @default(0) @map("failed_login_attempts")
+  lockUntil           DateTime?     @map("lock_until")
+  refreshTokenHash    String?       @map("refresh_token_hash")
+  resetTokenHash      String?       @map("reset_token_hash")
+  resetTokenExpiresAt DateTime?     @map("reset_token_expires_at")
+  createdAt           DateTime      @default(now()) @map("created_at")
+  updatedAt           DateTime      @updatedAt @map("updated_at")
+
+  organisation        Organisation  @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@index([orgId], map: "idx_user_org_id")
+  @@map("users")
+}
+
+model Contact {
+  id            String         @id @default(cuid())
+  orgId         String         @map("org_id")
+  email         String
+  firstName     String?        @map("first_name")
+  lastName      String?        @map("last_name")
+  phone         String?
+  status        ContactStatus  @default(ACTIVE)
+  customFields  Json?          @map("custom_fields")
+  source        String?
+  createdAt     DateTime       @default(now()) @map("created_at")
+  updatedAt     DateTime       @updatedAt @map("updated_at")
+
+  organisation  Organisation   @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  listMembers   ContactListMember[]
+  campaignSends CampaignSend[]
+  events        EmailEvent[]
+
+  @@unique([orgId, email], map: "uq_contact_org_email")
+  @@index([orgId, status], map: "idx_contact_org_status")
+  @@map("contacts")
+}
+
+model ContactList {
+  id           String              @id @default(cuid())
+  orgId        String              @map("org_id")
+  name         String
+  description  String?
+  tags         String[]
+  createdAt    DateTime            @default(now()) @map("created_at")
+  updatedAt    DateTime            @updatedAt @map("updated_at")
+
+  organisation Organisation        @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  members      ContactListMember[]
+  importJobs   ImportJob[]
+
+  @@index([orgId, name], map: "idx_list_org_name")
+  @@map("contact_lists")
+}
+
+model ContactListMember {
+  contactId     String    @map("contact_id")
+  listId        String    @map("list_id")
+  subscribedAt  DateTime  @default(now()) @map("subscribed_at")
+
+  contact       Contact   @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  list          ContactList @relation(fields: [listId], references: [id], onDelete: Cascade)
+
+  @@id([contactId, listId])
+  @@index([listId], map: "idx_list_member_list_id")
+  @@map("contact_list_members")
+}
+
+model Segment {
+  id           String        @id @default(cuid())
+  orgId        String        @map("org_id")
+  name         String
+  rules        Json
+  createdAt    DateTime      @default(now()) @map("created_at")
+  updatedAt    DateTime      @updatedAt @map("updated_at")
+
+  organisation Organisation  @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@index([orgId, name], map: "idx_segment_org_name")
+  @@map("segments")
+}
+
+model Template {
+  id            String       @id @default(cuid())
+  orgId         String       @map("org_id")
+  name          String
+  category      String?
+  blocks        Json?
+  html          String
+  thumbnailUrl  String?      @map("thumbnail_url")
+  createdAt     DateTime     @default(now()) @map("created_at")
+  updatedAt     DateTime     @updatedAt @map("updated_at")
+
+  organisation  Organisation @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  campaigns     Campaign[]
+
+  @@index([orgId, name], map: "idx_template_org_name")
+  @@map("templates")
+}
+
+model Campaign {
+  id            String         @id @default(cuid())
+  orgId         String         @map("org_id")
+  name          String
+  subject       String
+  previewText   String?        @map("preview_text")
+  fromName      String?        @map("from_name")
+  fromEmail     String?        @map("from_email")
+  status        CampaignStatus @default(DRAFT)
+  templateId    String?        @map("template_id")
+  scheduledAt   DateTime?      @map("scheduled_at")
+  timezone      String?
+  createdAt     DateTime       @default(now()) @map("created_at")
+  updatedAt     DateTime       @updatedAt @map("updated_at")
+
+  organisation  Organisation   @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  template      Template?      @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  sends         CampaignSend[]
+  events        EmailEvent[]
+
+  @@index([orgId, status], map: "idx_campaign_org_status")
+  @@index([scheduledAt], map: "idx_campaign_scheduled_at")
+  @@map("campaigns")
+}
+
+model CampaignSend {
+  id            String      @id @default(cuid())
+  campaignId    String      @map("campaign_id")
+  contactId     String      @map("contact_id")
+  sesMessageId  String?     @map("ses_message_id")
+  status        SendStatus  @default(QUEUED)
+  sentAt        DateTime?   @map("sent_at")
+
+  campaign      Campaign    @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  contact       Contact     @relation(fields: [contactId], references: [id], onDelete: Cascade)
+
+  @@unique([campaignId, contactId], map: "uq_campaign_send_campaign_contact")
+  @@index([status], map: "idx_campaign_send_status")
+  @@map("campaign_sends")
+}
+
+model EmailEvent {
+  id           String     @id @default(cuid())
+  contactId    String     @map("contact_id")
+  campaignId   String     @map("campaign_id")
+  eventType    EventType  @map("event_type")
+  occurredAt   DateTime   @default(now()) @map("occurred_at")
+  ip           String?
+  userAgent    String?    @map("user_agent")
+  metadata     Json?
+
+  contact      Contact    @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  campaign     Campaign   @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  @@index([campaignId, eventType, occurredAt], map: "idx_email_event_campaign_type_time")
+  @@index([contactId], map: "idx_email_event_contact_id")
+  @@map("email_events")
+}
+
+model Suppression {
+  id            String            @id @default(cuid())
+  orgId         String            @map("org_id")
+  email         String
+  reason        SuppressionReason
+  suppressedAt  DateTime          @default(now()) @map("suppressed_at")
+
+  organisation  Organisation      @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@unique([orgId, email], map: "uq_suppression_org_email")
+  @@index([orgId, reason], map: "idx_suppression_org_reason")
+  @@map("suppression_list")
+}
+
+model ImportJob {
+  id          String          @id @default(cuid())
+  listId      String          @map("list_id")
+  status      ImportJobStatus @default(PENDING)
+  totalRows   Int             @default(0) @map("total_rows")
+  added       Int             @default(0)
+  updated     Int             @default(0)
+  skipped     Int             @default(0)
+  errored     Int             @default(0)
+  startedAt   DateTime?       @map("started_at")
+  createdAt   DateTime        @default(now()) @map("created_at")
+  finishedAt  DateTime?       @map("finished_at")
+
+  list        ContactList     @relation(fields: [listId], references: [id], onDelete: Cascade)
+
+  @@index([listId, status], map: "idx_import_job_list_status")
+  @@map("import_jobs")
+}
